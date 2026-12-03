@@ -24,6 +24,7 @@
 #
 #  Options (also preset the TUI choices):
 #    --aur-helper=auto|paru|yay|none
+#    --terminal=alacritty|kitty|foot|ghostty|wezterm|none
 #    --no-niri --no-search --no-calendar --no-files --no-icons --no-greeter
 # =====================================================================
 { # Everything runs inside this block, so bash reads the whole script before
@@ -34,7 +35,9 @@ set -uo pipefail
 WANT_NIRI=1 WANT_SEARCH=1 WANT_CAL=1 WANT_FILES=1 WANT_ICONS=1 WANT_GREETER=1
 QTBASE_EARLY=0      # off: quickshell is the default runtime for now
 RM_QUICKSHELL=1     # remove quickshell once dux-shell no longer needs it
-NIRI_AUTOSTART=1 NIRI_CLASH=1 FILES_PORTAL=0
+NIRI_AUTOSTART=1 NIRI_CLASH=1 NIRI_TERM=1 FILES_PORTAL=0
+TERM_APP=auto       # auto: one you already have, else alacritty (niri's default)
+TERMINALS=(alacritty kitty foot ghostty wezterm)
 SWITCH_DM=1
 AUR_HELPER=auto
 ASSUME_YES=0 DRY_RUN=0 NO_TUI=0
@@ -60,11 +63,13 @@ for a in "$@"; do
         --no-files) WANT_FILES=0 ;;
         --no-icons) WANT_ICONS=0 ;;
         --no-greeter) WANT_GREETER=0 ;;
+        --terminal=*) TERM_APP=${a#*=} ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $a (try --help)" >&2; exit 1 ;;
     esac
 done
 case $AUR_HELPER in auto|paru|yay|none) ;; *) echo "--aur-helper: auto, paru, yay or none" >&2; exit 1 ;; esac
+case $TERM_APP in auto|alacritty|kitty|foot|ghostty|wezterm|none) ;; *) echo "--terminal: alacritty, kitty, foot, ghostty, wezterm or none" >&2; exit 1 ;; esac
 
 UI=plain
 INSTALL_STARTED=0
@@ -196,6 +201,13 @@ for p in search:dux-search-bin cal:dux-calendar-bin files:dux-files-bin icons:du
     case ${p%%:*} in search) WANT_SEARCH=0 ;; cal) WANT_CAL=0 ;; files) WANT_FILES=0 ;; icons) WANT_ICONS=0 ;; greeter) WANT_GREETER=0 ;; esac
 done
 
+# Terminal: keep one you have, else niri's default (alacritty).
+TERM_HAVE=""
+for t in "${TERMINALS[@]}"; do installed "$t" && TERM_HAVE+="$t "; done
+if [[ $TERM_APP == auto ]]; then TERM_APP=${TERM_HAVE%% *}; [[ -n $TERM_APP ]] || TERM_APP=alacritty; fi
+term_label() { case $1 in alacritty) echo Alacritty ;; kitty) echo Kitty ;; foot) echo Foot ;; ghostty) echo Ghostty ;; wezterm) echo WezTerm ;; *) echo none ;; esac; }
+term_has() { [[ " $TERM_HAVE" == *" $1 "* ]]; }
+
 EXISTING_HELPER=""
 command -v paru >/dev/null && EXISTING_HELPER=paru
 [[ -z $EXISTING_HELPER ]] && command -v yay >/dev/null && EXISTING_HELPER=yay
@@ -223,6 +235,10 @@ CLASH_LINES=""
 [[ -f $NIRI_CFG ]] && CLASH_LINES=$(grep -E "^$CLASH_RE" "$NIRI_CFG" | sed -E 's/[^"]*"([^"]+)".*/\1/' | sort -u | tr '\n' ' ')
 CLASH_LINES=${CLASH_LINES% }
 [[ -n $CLASH_LINES ]] || NIRI_CLASH=0
+TERM_KEY_RE='^\s*Mod\+(T|Return)\b[^{]*\{\s*spawn\s+"(alacritty|kitty|foot|ghostty|wezterm)"'
+TERM_KEY=""
+[[ -f $NIRI_CFG ]] && TERM_KEY=$(grep -oE "$TERM_KEY_RE" "$NIRI_CFG" | head -n1 | grep -oE 'Mod\+(T|Return)')
+[[ -f $NIRI_CFG ]] || TERM_KEY="Mod+T"   # niri's default config, copied in at install
 
 # ---------- derived choices ----------
 qtbase_needed() { (( QTBASE_REQUIRED )); }
@@ -272,6 +288,7 @@ repo_list() {
     (( WANT_GREETER )) && have_aur && echo greetd
     qtbase_on && (( QTBASE_IN_REPOS )) && echo dux-qt-base
     ! qtbase_needed && (( QS_IN_REPOS )) && echo quickshell
+    [[ $TERM_APP != none ]] && echo "$TERM_APP"
     have_aur && [[ $AUR_HELPER != "$EXISTING_HELPER" ]] && echo git base-devel
     true
 }
@@ -638,6 +655,29 @@ p_cleanup() {
     REPLACE_GIT=" $ANSWER "; REPLACE_SET=1
 }
 
+p_term() {
+    local opts=() t d
+    for t in "${TERMINALS[@]}"; do
+        case $t in
+            alacritty) d="fast and simple · GPU accelerated" ;;
+            kitty)     d="GPU · tabs · inline images" ;;
+            foot)      d="tiny and Wayland-native" ;;
+            ghostty)   d="modern and GPU accelerated" ;;
+            wezterm)   d="GPU with a built-in multiplexer" ;;
+        esac
+        term_has "$t" && d="already installed · $d"
+        opts+=("$(term_label "$t")|$d|$t")
+    done
+    opts+=("None|don't install a terminal|none")
+    local sub="Installed from the repos."
+    [[ -n $TERM_KEY ]] && sub="Installed from the repos, and opened with $TERM_KEY in niri."
+    screen "Packages" "Terminal" "$sub"
+    nav_footer "enter" "select"
+    menu 9 "$TERM_APP" "${opts[@]}" || return 2
+    TERM_APP=$ANSWER
+    return 0
+}
+
 p_aur() {
     needs_helper || return 3
     local sub opts=() cur errmsg=""
@@ -665,18 +705,20 @@ p_aur() {
 p_niri() {
     local opts=() ticked=""
     opts+=("Start with niri|dms.service, or spawn-at-startup in config.kdl|autostart")
+    [[ $TERM_APP != none && -n $TERM_KEY ]] && opts+=("$TERM_KEY opens $(term_label "$TERM_APP")|point niri's terminal key at it|term")
     [[ -n $CLASH_LINES ]] && opts+=("Turn off ${CLASH_LINES// /, }|Dux Shell replaces them|clash")
     (( WANT_FILES )) && opts+=("Dux Files for open/save|file chooser for other apps (asks after install)|portal")
     (( NIRI_AUTOSTART )) && ticked+="autostart "
+    (( NIRI_TERM )) && ticked+="term "
     (( NIRI_CLASH )) && ticked+="clash "
     (( FILES_PORTAL )) && ticked+="portal "
     screen "niri" "Set up niri" "Your config.kdl is backed up first and checked with niri validate."
     nav_footer "space" "toggle" "enter" "continue"
     checklist 9 "$ticked" "${opts[@]}" || return 2
-    NIRI_AUTOSTART=0 NIRI_CLASH=0 FILES_PORTAL=0
+    NIRI_AUTOSTART=0 NIRI_CLASH=0 NIRI_TERM=0 FILES_PORTAL=0
     local v
     for v in $ANSWER; do
-        case $v in autostart) NIRI_AUTOSTART=1 ;; clash) NIRI_CLASH=1 ;; portal) FILES_PORTAL=1 ;; esac
+        case $v in autostart) NIRI_AUTOSTART=1 ;; term) NIRI_TERM=1 ;; clash) NIRI_CLASH=1 ;; portal) FILES_PORTAL=1 ;; esac
     done
     return 0
 }
@@ -708,6 +750,12 @@ p_review() {
         if qtbase_needed && (( QUICKSHELL_INSTALLED )); then rt_txt+="  ${D}remove quickshell${R} $(yes_chip "$RM_QUICKSHELL")"; fi
     else rt_txt="quickshell ${D}(repos)${R}"; fi
     local desk_txt="${D}not installed${R}"; (( WANT_NIRI )) && desk_txt="niri, xwayland-satellite, portals"
+    local term_txt="${D}none${R}"
+    if [[ $TERM_APP != none ]]; then
+        term_txt="$(term_label "$TERM_APP")"
+        term_has "$TERM_APP" && term_txt+=" ${D}(already installed)${R}"
+        [[ -n $TERM_KEY && $NIRI_TERM -eq 1 ]] && term_txt+=" ${D}· ${TERM_KEY}${R}"
+    fi
     local aur_txt; aur_txt="$(aur_list | tr '\n' ' ')"
     [[ -n $aur_txt ]] || aur_txt="${D}none${R}"
     [[ $AUR_HELPER == none && -n $(aur_list) ]] && aur_txt="${D}skipped (no AUR helper)${R}"
@@ -732,6 +780,7 @@ p_review() {
         "${D}Shell       ${R}${X}${shell_txt}${R}" \
         "${D}Runtime     ${R}${X}${rt_txt}${R}" \
         "${D}Desktop     ${R}${X}${desk_txt}${R}" \
+        "${D}Terminal    ${R}${X}${term_txt}${R}" \
         "${D}AUR         ${R}${X}$(fit "$aur_txt" $w)${R}" \
         "${D}Helper      ${R}${X}${helper_txt}${R}" \
         "${D}Replace     ${R}${X}$(fit "$rm_txt" $w)${R}" \
@@ -741,7 +790,7 @@ p_review() {
     nav_footer "enter" "select"
     local go="Install now|start the installation|install"
     [[ $DRY_RUN -eq 1 ]] && go="Show the plan|dry run: list the commands, change nothing|install"
-    menu 19 install \
+    menu 20 install \
         "$go" \
         "Change my choices|back to the package list|change" \
         "Quit|leave without changing anything|quit" || return 2
@@ -752,7 +801,7 @@ p_review() {
     esac
 }
 
-PAGES=(p_welcome p_packages p_cleanup p_aur p_niri p_dm p_review)
+PAGES=(p_welcome p_packages p_term p_cleanup p_aur p_niri p_dm p_review)
 tui_decisions() {
     local i=0 dir=1 rc
     while (( i < ${#PAGES[@]} )); do
@@ -766,6 +815,21 @@ tui_decisions() {
         (( i < 0 )) && { i=0; dir=1; }
     done
     return 0
+}
+
+choose_terminal() {  # numbered choice (plain mode)
+    local opts=("${TERMINALS[@]}" none) i def=1 reply
+    for i in "${!opts[@]}"; do [[ ${opts[i]} == "$TERM_APP" ]] && def=$(( i + 1 )); done
+    echo "Terminal:"
+    for i in "${!opts[@]}"; do
+        printf '  %d) %s%s\n' $(( i + 1 )) "$(term_label "${opts[i]}")" "$(term_has "${opts[i]}" && echo " (installed)")"
+    done
+    if (( ASSUME_YES )); then echo "  -> $(term_label "$TERM_APP") (auto)"; return 0; fi
+    while true; do
+        read -rp "$c_yellow?$c_off Pick one [$def] " reply </dev/tty || reply=
+        reply=${reply:-$def}
+        if [[ $reply =~ ^[0-9]+$ ]] && (( reply >= 1 && reply <= ${#opts[@]} )); then TERM_APP=${opts[reply-1]}; return 0; fi
+    done
 }
 
 plain_decisions() {
@@ -806,6 +870,10 @@ plain_decisions() {
     needs_helper || AUR_HELPER=none
     if [[ $AUR_HELPER == none ]] && qtbase_aur && qtbase_needed; then
         die "dux-shell $SHELL_VER needs $QTBASE_AUR_PKG from the AUR. Install paru or yay and run this again."
+    fi
+    choose_terminal
+    if [[ $TERM_APP != none && -n $TERM_KEY ]]; then
+        if ask "Make $TERM_KEY in niri open $(term_label "$TERM_APP")?" Y; then NIRI_TERM=1; else NIRI_TERM=0; fi
     fi
     if ask "Start Dux Shell with niri?" Y; then NIRI_AUTOSTART=1; else NIRI_AUTOSTART=0; fi
     if [[ -n $CLASH_LINES ]]; then
@@ -939,6 +1007,18 @@ run_steps() {
             warn "No niri config yet: start niri once, then add spawn-at-startup \"dms\" \"run\" to $NIRI_CFG."
         fi
     fi
+    if (( NIRI_TERM )) && [[ $TERM_APP != none && -f $NIRI_CFG ]]; then
+        if grep -qE "$TERM_KEY_RE" "$NIRI_CFG"; then
+            if grep -E "$TERM_KEY_RE" "$NIRI_CFG" | grep -q "spawn \"$TERM_APP\""; then
+                echo "niri already opens $TERM_APP."
+            else
+                backup_niri_config
+                run sed -i -E "/${TERM_KEY_RE#^}/ { s/spawn \"[a-z]+\"/spawn \"$TERM_APP\"/; s/(Open a Terminal: )[A-Za-z]+/\\1$TERM_APP/ }" "$NIRI_CFG"
+            fi
+        else
+            warn "No terminal key found in $NIRI_CFG; bind one to spawn \"$TERM_APP\" yourself."
+        fi
+    fi
     if (( NIRI_CLASH )) && [[ -f $NIRI_CFG ]]; then
         backup_niri_config
         run sed -i -E "s@^(${CLASH_RE}.*)@// \\1@" "$NIRI_CFG"
@@ -1044,7 +1124,9 @@ scr_done() {
     cls; header "__all_done__"
     at 6 3; out "${T}${B}${SYM_DONE} Dux Shell is installed${R}"
     at 7 3; out "${X}${login}${R}"
-    local tips=("dms run|start the shell by hand inside niri" "dms ipc call spotlight toggle|bind it to a key in niri")
+    local tips=()
+    [[ $TERM_APP != none && $NIRI_TERM -eq 1 && -n $TERM_KEY ]] && tips+=("$TERM_KEY|open $(term_label "$TERM_APP")")
+    tips+=("dms run|start the shell by hand inside niri" "dms ipc call spotlight toggle|bind it to a key in niri")
     (( WANT_ICONS )) && tips+=("Settings › Appearance › Icons|pick Dux Icons")
     [[ -f $TMP_DIR/greeter_enabled ]] && tips+=("dms-greeter sync|after a theme change")
     local lines=() t k tw=0
