@@ -15,7 +15,7 @@ curl -fsSL https://raw.githubusercontent.com/Abijspy/dux-modular-shell-installer
 |---|---|
 | `dux-shell` | official repos (`extra`) |
 | `dux-gop` (or `dgop`, whichever your repos have) | official repos |
-| `dux-qt-base-bin` | AUR, when `dux-shell` needs it (2.2 and later) |
+| `quickshell` | official repos (the runtime Dux Shell runs on) |
 | `dux-search-bin` | AUR |
 | `dux-calendar-bin` | AUR |
 | `dux-files-bin` | AUR |
@@ -67,10 +67,9 @@ The installer is a full-screen terminal UI written in plain bash, so a minimal i
 
 1. **Welcome:** what it found: the `dux-shell` version in the repos, whether it runs on quickshell or dux-qt-base, your login manager, your AUR helper, and any `-git` builds from the upstream installer.
 2. **Packages:** niri (with `xwayland-satellite` and the portals), Dux Search, Dux Calendar, Dux Files, Dux Icons and Dux Greeter. Before the UI opens, the installer asks the AUR which packages exist. Any that don't are greyed out.
-   - Dux Shell 2.2 or later: *Remove quickshell* (ticked), for after `dux-shell` stops needing it.
-   - Still on quickshell: *dux-qt-base now* (unticked), to install it ready for 2.2.
+   - Only if `dux-shell` already depends on dux-qt-base: *Remove quickshell* (ticked), for after `dux-shell` stops needing it.
 3. **Replace the -git builds:** shown only when the upstream installer left some. It lists only the ones this run replaces. Ticked ones are removed with `pacman -Rdd`, which keeps their dependencies.
-4. **AUR helper:** keep an installed paru or yay, install `paru-bin` or `yay-bin`, or skip the AUR. If Dux Shell needs `dux-qt-base-bin`, you can't pick *None*.
+4. **AUR helper:** keep an installed paru or yay, install `paru-bin` or `yay-bin`, or skip the AUR. If `dux-shell` already depends on dux-qt-base, you can't pick *None*.
 5. **niri:**
    - start Dux Shell with niri, through `dms.service` if the package ships one, otherwise `spawn-at-startup "dms" "run"`;
    - comment out `waybar`, `mako`, `swaybg` and other programs Dux Shell replaces;
@@ -84,17 +83,17 @@ The installer is a full-screen terminal UI written in plain bash, so a minimal i
 
 If something fails, the installer shows the last lines of the log. The full log is at `/tmp/dux-install.log`.
 
-## Dux Shell 2.2: dux-qt-base replaces quickshell
+## Runtime: quickshell for now
 
-Before the UI opens, the script reads the `dux-shell` package from a freshly synced copy of the package databases, the way `checkupdates` does, without a partial `-Sy` on your real ones.
+quickshell is the default: it's installed from the repos together with `dux-shell`, and a `quickshell-git` left by the upstream installer is swapped for it. Dux Shell 2.2 is expected to move from quickshell to `dux-qt-base`; this installer will be updated after that release.
 
-- **2.2 or later, or depends on `dux-qt-base`:** it installs `dux-qt-base` from the repos if it's there, otherwise `dux-qt-base-bin` from the AUR. If there's no `-bin` package, it uses `dux-qt-base-git`. The order matters, because pacman can't fetch an AUR dependency itself:
-  1. `pacman -Syu` with `dux-shell` held back
-  2. dux-qt-base
-  3. `dux-shell`
-  4. the other AUR packages
+There's one safety net until then. Before the UI opens, the script reads the `dux-shell` package from a freshly synced copy of the package databases, the way `checkupdates` does. If that package already depends on `dux-qt-base`, the installer installs it: from the repos if it's there, otherwise `dux-qt-base-bin` (or `dux-qt-base-git`) from the AUR. The order matters, because pacman can't fetch an AUR dependency itself:
 
-  Afterwards it removes quickshell if you left that ticked and nothing else needs it.
-- **Still on quickshell:** quickshell stays, and you can install dux-qt-base early.
+1. `pacman -Syu` with `dux-shell` held back
+2. dux-qt-base
+3. `dux-shell`
+4. the other AUR packages
+
+Then it offers to remove quickshell, if nothing else needs it.
 
 Reboot when it finishes. To use Dux Icons, pick it in Dux Shell under Settings → Appearance → Icons.

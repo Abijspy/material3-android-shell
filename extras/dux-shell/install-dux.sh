@@ -4,11 +4,11 @@
 #
 #  The upstream installer (install.duxlabs.dev) builds the -git
 #  packages. This one installs the packaged builds instead:
-#    official repos : dux-shell, dux-gop (or dgop)
-#    AUR            : dux-qt-base-bin (the runtime Dux Shell 2.2 uses
-#                     in place of quickshell), dux-search-bin,
-#                     dux-calendar-bin, dux-files-bin, dux-icons,
-#                     dux-greeter-bin
+#    official repos : dux-shell, dux-gop (or dgop), quickshell
+#    AUR            : dux-search-bin, dux-calendar-bin, dux-files-bin,
+#                     dux-icons, dux-greeter-bin
+#  quickshell is the runtime. dux-qt-base-bin is installed only if the
+#  repos' dux-shell lists dux-qt-base as a dependency.
 #
 #  Full-screen installer in Dux's colors; falls back to plain prompts
 #  on small terminals or without a TTY.
@@ -32,7 +32,7 @@ set -uo pipefail
 
 # ---------- defaults ----------
 WANT_NIRI=1 WANT_SEARCH=1 WANT_CAL=1 WANT_FILES=1 WANT_ICONS=1 WANT_GREETER=1
-QTBASE_EARLY=0      # install dux-qt-base before dux-shell needs it
+QTBASE_EARLY=0      # off: quickshell is the default runtime for now
 RM_QUICKSHELL=1     # remove quickshell once dux-shell no longer needs it
 NIRI_AUTOSTART=1 NIRI_CLASH=1 FILES_PORTAL=0
 SWITCH_DM=1
@@ -159,16 +159,18 @@ if in_repos dux-gop; then GOP_PKG=dux-gop
 elif in_repos dgop; then GOP_PKG=dgop
 else warn "Neither dux-gop nor dgop is in your repos; skipping it."; fi
 
-# Dux Shell 2.2 replaces quickshell with dux-qt-base.
+# quickshell is the runtime. Only if the repos' dux-shell itself depends on
+# dux-qt-base is dux-qt-base installed, since pacman would fail otherwise.
 SHELL_INFO=$(repo_si dux-shell)
 SHELL_VER=$(awk -F': *' '/^Version/ {print $2; exit}' <<<"$SHELL_INFO")
 SHELL_DEPS=$(awk '/^Depends On/ {f=1; sub(/^[^:]*: */, ""); print; next}
                   f && /^ / {print; next} {f=0}' <<<"$SHELL_INFO")
 QTBASE_REQUIRED=0
-if grep -qw 'dux-qt-base' <<<"$SHELL_DEPS" || { [[ -n $SHELL_VER ]] && (( $(vercmp "$SHELL_VER" 2.2) >= 0 )); }; then
+if grep -qw 'dux-qt-base' <<<"$SHELL_DEPS"; then
     QTBASE_REQUIRED=1
 fi
 QTBASE_IN_REPOS=0; in_repos dux-qt-base && QTBASE_IN_REPOS=1
+QS_IN_REPOS=0; in_repos quickshell && QS_IN_REPOS=1
 
 # Which AUR packages exist: one query to the AUR's RPC. Unknown = assume yes.
 AUR_NAMES=(dux-qt-base-bin dux-qt-base-git dux-search-bin dux-calendar-bin dux-files-bin dux-icons dux-greeter-bin)
@@ -269,6 +271,7 @@ repo_list() {
     [[ -n $GOP_PKG ]] && echo "$GOP_PKG"
     (( WANT_GREETER )) && have_aur && echo greetd
     qtbase_on && (( QTBASE_IN_REPOS )) && echo dux-qt-base
+    ! qtbase_needed && (( QS_IN_REPOS )) && echo quickshell
     have_aur && [[ $AUR_HELPER != "$EXISTING_HELPER" ]] && echo git base-devel
     true
 }
@@ -570,7 +573,7 @@ p_welcome() {
     at 8 5; out "${P}${B}█▄▀ █▄█ █ █${R}  ${S}${B}shell${R}"
     at 10 5; out "${X}Dux Shell on niri, from packaged builds instead of git.${R}"
     local rt
-    if qtbase_needed; then rt="dux-qt-base ${D}($(qtbase_pkg))${R}"; else rt="quickshell ${D}(2.2 moves to dux-qt-base)${R}"; fi
+    if qtbase_needed; then rt="dux-qt-base ${D}($(qtbase_pkg))${R}"; else rt="quickshell ${D}(from the repos)${R}"; fi
     card 12 \
         "${P}${SYM_BUL}${R} ${X}Dux Shell${R}   ${D}dux-shell ${SHELL_VER:-?} and ${GOP_PKG:-dux-gop}, from the repos${R}" \
         "${P}${SYM_BUL}${R} ${X}Runtime${R}     ${X}${rt}${R}" \
@@ -593,10 +596,7 @@ p_packages() {
     opts+=("Dux Files|$(aur_desc dux-files-bin "dux-files-bin · file manager, file chooser")|files|$(aur_off dux-files-bin)")
     opts+=("Dux Icons|$(aur_desc dux-icons "dux-icons · icon theme in your colors")|icons|$(aur_off dux-icons)")
     opts+=("Dux Greeter|$(aur_desc dux-greeter-bin "dux-greeter-bin · login screen with greetd")|greeter|$(aur_off dux-greeter-bin)")
-    if ! qtbase_needed; then
-        local off; if (( QTBASE_IN_REPOS )); then off=0; else off=$(aur_off "$QTBASE_AUR_PKG"); fi
-        opts+=("dux-qt-base now|$(qtbase_pkg) · ready for Dux Shell 2.2|qtbase|$off")
-    elif (( QUICKSHELL_INSTALLED )); then
+    if qtbase_needed && (( QUICKSHELL_INSTALLED )); then
         opts+=("Remove quickshell|Dux Shell ${SHELL_VER} no longer uses it|rmqs")
     fi
     (( WANT_NIRI ))    && ticked+="niri "
@@ -608,7 +608,7 @@ p_packages() {
     (( QTBASE_EARLY )) && ticked+="qtbase "
     (( RM_QUICKSHELL )) && ticked+="rmqs "
     local sub="dux-shell and ${GOP_PKG:-dux-gop} are always installed"
-    if qtbase_needed; then sub+=", with $(qtbase_pkg) (2.2 runs on it)."; else sub+="."; fi
+    if qtbase_needed; then sub+=", with $(qtbase_pkg) (it runs on it)."; else sub+=", with quickshell."; fi
     screen "Packages" "Choose what to install" "$sub"
     nav_footer "space" "toggle" "enter" "continue"
     checklist 9 "$ticked" "${opts[@]}" || return 2
@@ -705,9 +705,8 @@ p_review() {
     if qtbase_on; then
         rt_txt="$(qtbase_pkg)"
         if (( QTBASE_IN_REPOS )); then rt_txt+=" ${D}(repos)${R}"; else rt_txt+=" ${D}(AUR)${R}"; fi
-        qtbase_needed || rt_txt+=" ${D}· early, for 2.2${R}"
         if qtbase_needed && (( QUICKSHELL_INSTALLED )); then rt_txt+="  ${D}remove quickshell${R} $(yes_chip "$RM_QUICKSHELL")"; fi
-    else rt_txt="quickshell ${D}(Dux Shell ${SHELL_VER})${R}"; fi
+    else rt_txt="quickshell ${D}(repos)${R}"; fi
     local desk_txt="${D}not installed${R}"; (( WANT_NIRI )) && desk_txt="niri, xwayland-satellite, portals"
     local aur_txt; aur_txt="$(aur_list | tr '\n' ' ')"
     [[ -n $aur_txt ]] || aur_txt="${D}none${R}"
@@ -791,8 +790,7 @@ plain_decisions() {
             if ask "Remove quickshell once dux-shell no longer needs it?" Y; then RM_QUICKSHELL=1; else RM_QUICKSHELL=0; fi
         fi
     else
-        info "dux-shell ${SHELL_VER:-?} still runs on quickshell; 2.2 moves it to dux-qt-base."
-        ask "Install $(qtbase_pkg) now as well, ready for 2.2?" N && QTBASE_EARLY=1
+        info "quickshell is installed as Dux Shell's runtime."
     fi
     local cands; cands=$(git_candidates)
     if [[ -n $cands ]]; then
