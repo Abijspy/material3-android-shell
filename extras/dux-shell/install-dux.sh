@@ -14,15 +14,20 @@
 #  on small terminals or without a TTY.
 #
 #  Usage:
-#    ./install-dux.sh               # TUI installer (default)
-#    ./install-dux.sh --no-tui      # plain text prompts
-#    ./install-dux.sh --yes         # no prompts, accept defaults
-#    ./install-dux.sh --dry-run     # show the plan, change nothing
+#    ./install.sh               # TUI installer (default)
+#    ./install.sh --no-tui      # plain text prompts
+#    ./install.sh --yes         # no prompts, accept defaults
+#    ./install.sh --dry-run     # show the plan, change nothing
+#
+#  Straight from GitHub:
+#    curl -fsSL https://raw.githubusercontent.com/Abijspy/dux-modular-shell-installer/main/install.sh | bash
 #
 #  Options (also preset the TUI choices):
 #    --aur-helper=auto|paru|yay|none
 #    --no-niri --no-search --no-calendar --no-files --no-icons --no-greeter
 # =====================================================================
+{ # Everything runs inside this block, so bash reads the whole script before
+  # running any of it: safe with curl | bash, even if a command reads stdin.
 set -uo pipefail
 
 # ---------- defaults ----------
@@ -36,7 +41,13 @@ ASSUME_YES=0 DRY_RUN=0 NO_TUI=0
 REPLACE_GIT=" "     # -git packages to replace (space separated, padded)
 REPLACE_SET=0       # REPLACE_GIT was chosen (else: replace all candidates)
 
-usage() { awk 'NR > 2 && /^# =====/ { exit } NR > 2' "$0" | sed 's/^# \{0,1\}//'; }
+SELF="${BASH_SOURCE[0]:-}"
+usage() {
+    if [[ -f $SELF ]]; then awk 'NR > 2 && /^# =====/ { exit } NR > 2' "$SELF" | sed 's/^# \{0,1\}//'
+    else printf '%s\n' "Dux Shell installer for Arch Linux + niri" \
+        "Options: --no-tui --yes --dry-run --aur-helper=auto|paru|yay|none" \
+        "         --no-niri --no-search --no-calendar --no-files --no-icons --no-greeter"; fi
+}
 for a in "$@"; do
     case $a in
         -y|--yes) ASSUME_YES=1 ;;
@@ -1076,7 +1087,7 @@ if (( DRY_RUN )); then
     [[ $UI == tui ]] && { ui_restore; UI=plain; }
     build_install_steps
     echo; info "Dry run: these commands would run."
-    run_steps
+    run_steps </dev/null
     exit 0
 fi
 
@@ -1099,7 +1110,7 @@ if [[ $UI == tui ]]; then
     scr_done
     ui_restore; UI=plain
 else
-    ( run_steps ); rc=$?
+    if (( HAVE_TTY )); then ( run_steps ) </dev/tty; else ( run_steps ) </dev/null; fi; rc=$?
     [[ $rc -eq 0 ]] || die "Installation failed."
 fi
 
@@ -1119,3 +1130,5 @@ echo "Start the shell by hand inside niri: dms run"
 [[ -s $WARN_FILE ]] && { echo; echo "Notes:"; sed 's/^/  • /' "$WARN_FILE"; }
 [[ $UI == tui || -s $LOG ]] && echo "Log: $LOG"
 true
+exit 0
+}

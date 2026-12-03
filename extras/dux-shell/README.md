@@ -3,6 +3,12 @@
 The upstream installer (`curl -fsSL https://install.duxlabs.dev | sh`) builds the `-git` packages.
 `install-dux.sh` installs the packaged builds instead, from a full-screen installer in Dux's colors.
 
+It is published on its own at [Abijspy/dux-modular-shell-installer](https://github.com/Abijspy/dux-modular-shell-installer):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/Abijspy/dux-modular-shell-installer/main/install.sh | bash
+```
+
 ![The installer's welcome screen](docs/screenshots/welcome.png)
 
 | Package | Source |
