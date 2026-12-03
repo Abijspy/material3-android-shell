@@ -35,7 +35,7 @@ chmod +x install-dux.sh
 
 Run it as your normal user. It asks for your sudo password once, before the UI opens.
 
-Other options, which also preset the choices in the UI: `--terminal=alacritty|kitty|foot|ghostty|wezterm|none`, `--aur-helper=auto|paru|yay|none`, `--no-niri`, `--no-search`, `--no-calendar`, `--no-files`, `--no-icons`, `--no-greeter`.
+Other options, which also preset the choices in the UI: `--terminal=alacritty|kitty|foot|ghostty|wezterm|none`, `--no-overview-blur`, `--aur-helper=auto|paru|yay|none`, `--no-niri`, `--no-search`, `--no-calendar`, `--no-files`, `--no-icons`, `--no-greeter`.
 
 ## The installer
 
@@ -46,7 +46,7 @@ The installer is a full-screen terminal UI written in plain bash, so a minimal i
 | ![Choosing packages](docs/screenshots/packages.png) | ![Choosing a terminal](docs/screenshots/terminal.png) |
 | **Packages:** niri and the Dux apps. A package that isn't on the AUR is greyed out, with the reason | **Terminal:** Alacritty, Kitty, Foot, Ghostty, WezTerm or none |
 | ![Choosing an AUR helper](docs/screenshots/aur.png) | ![Setting up niri](docs/screenshots/niri.png) |
-| **AUR helper:** an installed one, paru, yay, or none | **niri:** start Dux Shell, point the terminal key at your terminal, turn off what it replaces |
+| **AUR helper:** an installed one, paru, yay, or none | **niri:** start Dux Shell, blur the overview, point the terminal key at your terminal, turn off what it replaces |
 | ![Replacing the login manager](docs/screenshots/dm.png) | ![Review screen](docs/screenshots/review.png) |
 | **Login:** replace your current login manager, or keep it | **Review:** nothing changes until you choose *Install now* |
 
@@ -76,6 +76,7 @@ The installer is a full-screen terminal UI written in plain bash, so a minimal i
 5. **AUR helper:** keep an installed paru or yay, install `paru-bin` or `yay-bin`, or skip the AUR. If `dux-shell` already depends on dux-qt-base, you can't pick *None*.
 6. **niri:**
    - start Dux Shell with niri, through `dms.service` if the package ships one, otherwise `spawn-at-startup "dms" "run"`;
+   - blur in the overview: your wallpaper, blurred, behind the workspaces when niri's overview is open. It adds a layer rule that puts Dux Shell's wallpaper layer (namespace `quickshell`) inside the overview's backdrop, and turns on Dux Shell's *Blur on overview* setting (`blurWallpaperOnOverview` in `~/.config/dms/settings.json`; your other settings are kept, and the file is backed up first);
    - make niri's terminal key (`Mod+T` in its default config, or `Mod+Return`) open the terminal you picked. Only a key that already opens one of the five terminals is changed;
    - comment out `waybar`, `mako`, `swaybg` and other programs Dux Shell replaces;
    - make Dux Files the open/save dialog for other apps. Off by default; it runs after the UI closes, because it asks before restarting the portal.

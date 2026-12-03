@@ -25,6 +25,7 @@
 #  Options (also preset the TUI choices):
 #    --aur-helper=auto|paru|yay|none
 #    --terminal=alacritty|kitty|foot|ghostty|wezterm|none
+#    --no-overview-blur             # don't blur the wallpaper in niri's overview
 #    --no-niri --no-search --no-calendar --no-files --no-icons --no-greeter
 # =====================================================================
 { # Everything runs inside this block, so bash reads the whole script before
@@ -35,7 +36,7 @@ set -uo pipefail
 WANT_NIRI=1 WANT_SEARCH=1 WANT_CAL=1 WANT_FILES=1 WANT_ICONS=1 WANT_GREETER=1
 QTBASE_EARLY=0      # off: quickshell is the default runtime for now
 RM_QUICKSHELL=1     # remove quickshell once dux-shell no longer needs it
-NIRI_AUTOSTART=1 NIRI_CLASH=1 NIRI_TERM=1 FILES_PORTAL=0
+NIRI_AUTOSTART=1 NIRI_CLASH=1 NIRI_TERM=1 NIRI_BLUR=1 FILES_PORTAL=0
 TERM_APP=auto       # auto: one you already have, else alacritty (niri's default)
 TERMINALS=(alacritty kitty foot ghostty wezterm)
 SWITCH_DM=1
@@ -64,6 +65,7 @@ for a in "$@"; do
         --no-icons) WANT_ICONS=0 ;;
         --no-greeter) WANT_GREETER=0 ;;
         --terminal=*) TERM_APP=${a#*=} ;;
+        --no-overview-blur) NIRI_BLUR=0 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $a (try --help)" >&2; exit 1 ;;
     esac
@@ -705,20 +707,22 @@ p_aur() {
 p_niri() {
     local opts=() ticked=""
     opts+=("Start with niri|dms.service, or spawn-at-startup in config.kdl|autostart")
+    opts+=("Blur in the overview|your wallpaper, blurred, behind the workspaces|blur")
     [[ $TERM_APP != none && -n $TERM_KEY ]] && opts+=("$TERM_KEY opens $(term_label "$TERM_APP")|point niri's terminal key at it|term")
     [[ -n $CLASH_LINES ]] && opts+=("Turn off ${CLASH_LINES// /, }|Dux Shell replaces them|clash")
     (( WANT_FILES )) && opts+=("Dux Files for open/save|file chooser for other apps (asks after install)|portal")
     (( NIRI_AUTOSTART )) && ticked+="autostart "
     (( NIRI_TERM )) && ticked+="term "
+    (( NIRI_BLUR )) && ticked+="blur "
     (( NIRI_CLASH )) && ticked+="clash "
     (( FILES_PORTAL )) && ticked+="portal "
     screen "niri" "Set up niri" "Your config.kdl is backed up first and checked with niri validate."
     nav_footer "space" "toggle" "enter" "continue"
     checklist 9 "$ticked" "${opts[@]}" || return 2
-    NIRI_AUTOSTART=0 NIRI_CLASH=0 NIRI_TERM=0 FILES_PORTAL=0
+    NIRI_AUTOSTART=0 NIRI_CLASH=0 NIRI_TERM=0 NIRI_BLUR=0 FILES_PORTAL=0
     local v
     for v in $ANSWER; do
-        case $v in autostart) NIRI_AUTOSTART=1 ;; term) NIRI_TERM=1 ;; clash) NIRI_CLASH=1 ;; portal) FILES_PORTAL=1 ;; esac
+        case $v in autostart) NIRI_AUTOSTART=1 ;; blur) NIRI_BLUR=1 ;; term) NIRI_TERM=1 ;; clash) NIRI_CLASH=1 ;; portal) FILES_PORTAL=1 ;; esac
     done
     return 0
 }
@@ -767,7 +771,7 @@ p_review() {
     esac
     local rm_txt; rm_txt="$(git_to_remove | tr '\n' ' ')"
     [[ -n $rm_txt ]] || rm_txt="${D}nothing${R}"
-    local niri_txt="${D}start${R} $(yes_chip "$NIRI_AUTOSTART")"
+    local niri_txt="${D}start${R} $(yes_chip "$NIRI_AUTOSTART")  ${D}overview blur${R} $(yes_chip "$NIRI_BLUR")"
     [[ -n $CLASH_LINES ]] && niri_txt+="  ${D}turn off ${CLASH_LINES// /, }${R} $(yes_chip "$NIRI_CLASH")"
     (( WANT_FILES )) && niri_txt+="  ${D}file chooser${R} $(yes_chip "$FILES_PORTAL")"
     local login_txt
@@ -876,6 +880,9 @@ plain_decisions() {
         if ask "Make $TERM_KEY in niri open $(term_label "$TERM_APP")?" Y; then NIRI_TERM=1; else NIRI_TERM=0; fi
     fi
     if ask "Start Dux Shell with niri?" Y; then NIRI_AUTOSTART=1; else NIRI_AUTOSTART=0; fi
+    if (( NIRI_BLUR )); then
+        if ask "Blur your wallpaper behind the workspaces in niri's overview?" Y; then NIRI_BLUR=1; else NIRI_BLUR=0; fi
+    fi
     if [[ -n $CLASH_LINES ]]; then
         if ask "Turn off $CLASH_LINES in your niri config (Dux Shell replaces them)?" Y; then NIRI_CLASH=1; else NIRI_CLASH=0; fi
     fi
@@ -933,6 +940,25 @@ aur_install() {  # aur_install PKG...
         info "Review the PKGBUILDs when $AUR_HELPER shows them: AUR packages are user-submitted."
     fi
     run "$AUR_HELPER" "${flags[@]}" "$@"
+}
+
+# Dux Shell setting in ~/.config/dms/settings.json, keeping the others.
+DMS_SETTINGS=${XDG_CONFIG_HOME:-$HOME/.config}/dms/settings.json
+dms_setting_true() {  # dms_setting_true KEY
+    local key=$1 f=$DMS_SETTINGS
+    if (( DRY_RUN )); then echo "  \$ set \"$key\": true in $f"; return 0; fi
+    if [[ ! -s $f ]] || grep -qE '^[[:space:]]*\{[[:space:]]*\}[[:space:]]*$' "$f"; then
+        mkdir -p "$(dirname "$f")"
+        printf '{\n    "%s": true\n}\n' "$key" > "$f"
+    elif grep -q "\"$key\"" "$f"; then
+        grep -qE "\"$key\"[[:space:]]*:[[:space:]]*true" "$f" && return 0
+        cp -p "$f" "$f.bak.$(date +%Y%m%d-%H%M%S)"
+        sed -i -E "s/(\"$key\"[[:space:]]*:[[:space:]]*)false/\\1true/" "$f"
+    else
+        cp -p "$f" "$f.bak.$(date +%Y%m%d-%H%M%S)"
+        sed -i "0,/{/s//{\n    \"$key\": true,/" "$f"
+    fi
+    echo "Set \"$key\": true in $f"
 }
 
 NIRI_BACKED_UP=""
@@ -1006,6 +1032,20 @@ run_steps() {
         else
             warn "No niri config yet: start niri once, then add spawn-at-startup \"dms\" \"run\" to $NIRI_CFG."
         fi
+    fi
+    if (( NIRI_BLUR )); then
+        # niri draws Dux Shell's wallpaper layer behind the overview's
+        # workspaces; Dux Shell blurs it while the overview is open.
+        if [[ ! -f $NIRI_CFG ]]; then
+            warn "No niri config yet: overview blur needs a layer rule placing namespace \"^quickshell\$\" within the backdrop."
+        elif grep -qE 'namespace="\^?quickshell\$?"' "$NIRI_CFG" && grep -q 'place-within-backdrop true' "$NIRI_CFG"; then
+            echo "niri already places Dux Shell's wallpaper in the overview backdrop."
+        else
+            backup_niri_config
+            echo "  \$ append the overview backdrop layer rule to $NIRI_CFG"
+            (( DRY_RUN )) || printf '\n// Dux Shell: wallpaper behind the overview, blurred while it is open\nlayer-rule {\n    match namespace="^quickshell$"\n    place-within-backdrop true\n}\n' >> "$NIRI_CFG"
+        fi
+        dms_setting_true blurWallpaperOnOverview
     fi
     if (( NIRI_TERM )) && [[ $TERM_APP != none && -f $NIRI_CFG ]]; then
         if grep -qE "$TERM_KEY_RE" "$NIRI_CFG"; then
